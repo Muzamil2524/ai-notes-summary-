@@ -1,0 +1,58 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // User profiles
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow create: if isOwner(userId) && 
+        incoming().userId == userId &&
+        incoming().email is string &&
+        incoming().email.size() <= 256;
+      allow update: if isOwner(userId) && 
+        incoming().userId == userId &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'lastLogin']);
+    }
+
+    // Study Notes
+    match /notes/{noteId} {
+      function isValidNote(data) {
+        return data.userId == request.auth.uid &&
+               data.title is string && data.title.size() <= 200 &&
+               (data.content == null || (data.content is string && data.content.size() <= 1000000)) &&
+               data.createdAt == request.time;
+      }
+
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow get: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(noteId) && isValidNote(incoming());
+      allow update: if isOwner(existing().userId) && 
+                      incoming().userId == existing().userId &&
+                      incoming().diff(existing()).affectedKeys().hasOnly(['title', 'summary', 'flashcards', 'mcqs', 'revisionPoints', 'examQuestions']);
+      allow delete: if isOwner(existing().userId);
+    }
+  }
+}
